@@ -9,6 +9,7 @@ import { approveReview, batchApproveReview, listReviewQueue } from "./modules/do
 import { graphEntity, graphFailures, graphHealth, graphQuery, graphRetry, graphSearch } from "./modules/graph.js";
 import { listShellEvents, postShellEvent } from "./modules/shell.js";
 import { workspaceBrief } from "./modules/workspace.js";
+import { submitPilotLead } from "./modules/pilot-leads.js";
 
 const PUBLIC_PAGES = [
   {
@@ -119,7 +120,7 @@ const PUBLIC_PAGES = [
       "Scale without changing the operational surface users rely on",
     ],
     primaryLabel: "Request a pilot",
-    primaryHref: "mailto:nk@highpoints.work?subject=HighPoints%20Pilot%20Request",
+    primaryHref: "#pilot-request",
     secondaryLabel: "Open features",
     secondaryHref: "/features",
   },
@@ -317,6 +318,7 @@ function googleAnalyticsMarkup(env) {
             page_title: document.title
           }, parameters || {}));
         }
+        window.highpointsTrack = track;
 
         document.addEventListener("click", function(event) {
           const link = event.target.closest("a[href]");
@@ -378,6 +380,103 @@ function googleAnalyticsMarkup(env) {
     </script>`;
 }
 
+function pilotFormMarkup(page) {
+  if (page.path !== "/pricing") return "";
+  return `
+      <section class="pilot-section" id="pilot-request" aria-labelledby="pilot-title">
+        <div class="pilot-copy">
+          <span class="section-label">Pilot request</span>
+          <h2 id="pilot-title">Start with the operational pressure you need to solve.</h2>
+          <p>Share enough context for a focused response. HighPoints stores this request securely and only uses the contact details to respond to your pilot inquiry.</p>
+          <p class="pilot-fallback">Prefer email? <a href="mailto:nk@highpoints.work?subject=HighPoints%20Pilot%20Request">Write to the HighPoints team</a>.</p>
+        </div>
+        <form class="pilot-form" id="pilot-form" novalidate>
+          <div class="form-row">
+            <label>Full name<input name="name" autocomplete="name" maxlength="80" required></label>
+            <label>Work email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+          </div>
+          <div class="form-row">
+            <label>Organization<input name="organization" autocomplete="organization" maxlength="120" required></label>
+            <label>Role<input name="role" autocomplete="organization-title" maxlength="80"></label>
+          </div>
+          <div class="form-row">
+            <label>Facilities
+              <select name="facilityCount" required>
+                <option value="">Select</option><option value="1">1</option><option value="2-5">2-5</option><option value="6-20">6-20</option><option value="21-plus">21+</option>
+              </select>
+            </label>
+            <label>Rollout timeline
+              <select name="timeline" required>
+                <option value="">Select</option><option value="30-days">Within 30 days</option><option value="this-quarter">This quarter</option><option value="planning">Planning / evaluating</option>
+              </select>
+            </label>
+          </div>
+          <label>What operational challenge should the pilot solve?<textarea name="challenge" minlength="10" maxlength="1000" rows="5" required></textarea></label>
+          <label class="honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+          <label class="consent"><input name="contactConsent" type="checkbox" required> I agree that HighPoints may contact me about this pilot request.</label>
+          <button class="primary" type="submit">Send pilot request<span aria-hidden="true">↗</span></button>
+          <p class="form-status" id="pilot-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>`;
+}
+
+function pilotFormScript(page) {
+  if (page.path !== "/pricing") return "";
+  return `<script>
+    document.addEventListener("DOMContentLoaded", function() {
+      const form = document.querySelector("#pilot-form");
+      const status = document.querySelector("#pilot-status");
+      if (!form || !status) return;
+      form.addEventListener("submit", async function(event) {
+        event.preventDefault();
+        if (!form.reportValidity()) return;
+        const submit = form.querySelector('button[type="submit"]');
+        submit.disabled = true;
+        status.textContent = "Sending your request...";
+        const values = Object.fromEntries(new FormData(form));
+        const params = new URLSearchParams(location.search);
+        const body = {
+          name: values.name,
+          email: values.email,
+          organization: values.organization,
+          role: values.role,
+          facilityCount: values.facilityCount,
+          timeline: values.timeline,
+          challenge: values.challenge,
+          website: values.website,
+          contactConsent: values.contactConsent === "on",
+          sourcePage: location.pathname,
+          utmSource: params.get("utm_source") || "",
+          utmMedium: params.get("utm_medium") || "",
+          utmCampaign: params.get("utm_campaign") || ""
+        };
+        try {
+          const response = await fetch("/api/v2/pilot-leads", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body)
+          });
+          const result = await response.json().catch(function() { return {}; });
+          if (!response.ok || !result.ok || !result.submitted) throw new Error(result.error || "Pilot request could not be sent.");
+          status.textContent = result.message;
+          form.reset();
+          if (window.highpointsTrack) window.highpointsTrack("generate_lead", {
+            lead_source: "highpoints_pilot_form",
+            lead_type: "pilot_request",
+            contact_method: "web_form",
+            value: 1,
+            currency: "USD"
+          });
+        } catch (error) {
+          status.textContent = (error && error.message ? error.message : "Pilot request could not be sent.") + " You can also email nk@highpoints.work.";
+        } finally {
+          submit.disabled = false;
+        }
+      });
+    });
+  </script>`;
+}
+
 function publicPageHtml(page, env) {
   const title = escapeHtml(page.title);
   const summary = escapeHtml(page.summary);
@@ -385,6 +484,7 @@ function publicPageHtml(page, env) {
   const cards = page.bullets.map((bullet, index) => `<article class="card"><span class="card-index">0${index + 1}</span><h2>${["See the signal", "Move with clarity", "Keep the record"][index] || "Operate with confidence"}</h2><p>${escapeHtml(bullet)}</p></article>`).join("");
   const primary = `<a class="primary" href="${escapeHtml(page.primaryHref)}">${escapeHtml(page.primaryLabel)}<span aria-hidden="true">↗</span></a>`;
   const secondary = page.secondaryHref ? `<a class="secondary" href="${escapeHtml(page.secondaryHref)}">${escapeHtml(page.secondaryLabel)}</a>` : "";
+  const pilotForm = pilotFormMarkup(page);
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -491,6 +591,23 @@ function publicPageHtml(page, env) {
       .outcome { min-height: 170px; padding: 25px; background: #0f1218; }
       .outcome strong { display: block; color: var(--gold); font-family: Georgia, serif; font-size: 1.35rem; font-weight: 500; }
       .outcome p { margin: 12px 0 0; color: var(--muted); font-size: .84rem; line-height: 1.6; }
+      .pilot-section { display: grid; grid-template-columns: minmax(260px, .78fr) minmax(0, 1.22fr); gap: 48px; margin-top: 94px; padding: clamp(28px, 5vw, 54px); border: 1px solid rgba(228,198,110,.22); border-radius: 24px; background: linear-gradient(135deg, rgba(228,198,110,.1), rgba(255,255,255,.025)); }
+      .pilot-copy h2 { margin: 17px 0; font-family: Georgia, serif; font-size: clamp(2rem, 3.6vw, 3.7rem); font-weight: 500; letter-spacing: -.04em; line-height: 1.04; }
+      .pilot-copy p { color: var(--muted); line-height: 1.7; }
+      .pilot-fallback a { color: var(--gold); text-decoration: underline; text-underline-offset: 4px; }
+      .pilot-form { display: grid; gap: 18px; }
+      .form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .pilot-form label { display: grid; gap: 8px; color: #d8d6cf; font-size: .78rem; font-weight: 750; }
+      .pilot-form input, .pilot-form select, .pilot-form textarea { width: 100%; border: 1px solid rgba(255,255,255,.15); border-radius: 10px; background: rgba(6,8,12,.78); color: var(--ink); font: inherit; font-weight: 500; }
+      .pilot-form input, .pilot-form select { min-height: 48px; padding: 0 13px; }
+      .pilot-form textarea { padding: 13px; resize: vertical; }
+      .pilot-form input:focus, .pilot-form select:focus, .pilot-form textarea:focus { outline: 2px solid var(--gold); outline-offset: 2px; border-color: transparent; }
+      .pilot-form .consent { display: grid; grid-template-columns: 20px 1fr; align-items: start; gap: 10px; font-weight: 500; line-height: 1.5; }
+      .pilot-form .consent input { width: 18px; min-height: 18px; margin-top: 2px; }
+      .pilot-form button { border: 0; cursor: pointer; justify-self: start; }
+      .pilot-form button:disabled { cursor: wait; opacity: .65; }
+      .form-status { min-height: 1.5em; margin: 0; color: var(--mint); font-size: .82rem; line-height: 1.5; }
+      .honeypot { position: absolute !important; left: -10000px !important; width: 1px !important; height: 1px !important; overflow: hidden !important; }
       .footer { display: flex; align-items: center; justify-content: space-between; gap: 22px; margin-top: 72px; padding-top: 26px; border-top: 1px solid var(--line); color: var(--quiet); font-size: .78rem; }
       .footer-links { display: flex; flex-wrap: wrap; gap: 20px; color: #b6b5ba; }
       @keyframes rise-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
@@ -502,6 +619,7 @@ function publicPageHtml(page, env) {
         .executive-view { border-top: 1px solid var(--line); border-left: 0; }
         .section-heading { grid-template-columns: 1fr; gap: 18px; }
         .proof { grid-template-columns: 1fr; }
+        .pilot-section { grid-template-columns: 1fr; }
       }
       @media (max-width: 680px) {
         .nav-inner, main { width: min(100% - 24px, var(--max)); }
@@ -521,6 +639,7 @@ function publicPageHtml(page, env) {
         .proof-row { grid-template-columns: 1fr auto; gap: 8px 16px; }
         .proof-row strong { grid-column: 1 / -1; grid-row: 2; }
         .outcomes { padding: 34px 22px; }
+        .form-row { grid-template-columns: 1fr; }
         .outcomes-top, .footer { align-items: flex-start; flex-direction: column; }
       }
       @media (prefers-reduced-motion: reduce) {
@@ -569,6 +688,7 @@ function publicPageHtml(page, env) {
         <div class="trust-item"><strong>Decision-ready context</strong><span>From signal to owner</span></div>
         <div class="trust-item"><strong>Audit-conscious by design</strong><span>Evidence stays connected</span></div>
       </section>
+      ${pilotForm}
       <section class="section" aria-labelledby="clarity-title">
         <div class="section-heading"><span class="section-label">The leadership layer</span><h2 id="clarity-title">Clarity where leaders need it. Detail where teams do the work.</h2></div>
         <div class="grid" aria-label="Platform highlights">${cards}</div>
@@ -595,6 +715,7 @@ function publicPageHtml(page, env) {
       </section>
       <footer class="footer"><span>HighPoints · Executive operations for senior living</span><div class="footer-links"><a href="/privacy">Privacy</a><a href="/pricing">Pricing</a><a href="/operations-status">System status</a><a href="/support">Support</a></div></footer>
     </main>
+    ${pilotFormScript(page)}
   </body>
 </html>`;
 }
@@ -664,6 +785,7 @@ export function registerRoutes(router) {
   registerPublicPages(router);
   registerPublicMetadata(router);
   router.add("GET", "/api/v2/health", { auth: false, resource: "health", audit: "health_check" }, health);
+  router.add("POST", "/api/v2/pilot-leads", { auth: false, resource: "pilot_lead", audit: "pilot_lead_submit" }, submitPilotLead);
   router.add("GET", "/api/v2/azure/services", { auth: false, resource: "azure", audit: "azure_services" }, azureServices);
   router.add("GET", "/api/azure/services", { auth: false, resource: "azure", audit: "azure_services_legacy" }, azureServices);
 

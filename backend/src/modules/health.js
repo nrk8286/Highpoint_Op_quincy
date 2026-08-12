@@ -9,6 +9,8 @@ export async function health(context) {
     bindings: {
       db: Boolean(context.env.DB),
       documents: Boolean(context.env.DOCUMENTS),
+      pilotEmail: Boolean(context.env.PILOT_EMAIL),
+      pilotRateLimiter: Boolean(context.env.PILOT_RATE_LIMITER),
     },
     azure: azureSummary(context.env),
   });

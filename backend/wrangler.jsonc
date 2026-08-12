@@ -42,6 +42,25 @@
       "bucket_name": "highpoints-documents"
     }
   ],
+  "send_email": [
+    {
+      "name": "PILOT_EMAIL",
+      "destination_address": "nrk8286@gmail.com",
+      "allowed_sender_addresses": [
+        "nk@highpoints.work"
+      ]
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "PILOT_RATE_LIMITER",
+      "namespace_id": "1202608121",
+      "simple": {
+        "limit": 3,
+        "period": 60
+      }
+    }
+  ],
   "routes": [
     {
       "pattern": "highpoints.work/*",

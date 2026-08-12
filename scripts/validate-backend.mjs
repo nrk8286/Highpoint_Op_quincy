@@ -22,6 +22,7 @@ const required = [
   "migrations/0002_graph_outbox.sql",
   "migrations/0003_shell_events.sql",
   "migrations/0004_legacy_staff_auth.sql",
+  "migrations/0005_pilot_leads.sql",
   "src/index.js",
   "src/router.js",
   "src/runtime.js",
@@ -32,6 +33,7 @@ const required = [
   "src/routes.js",
   "src/next-app.js",
   "src/modules/workspace.js",
+  "src/modules/pilot-leads.js",
   "src/graph/client.js",
   "src/graph/cypher.js",
   "src/graph/errors.js",
@@ -70,6 +72,7 @@ const pricingPageSource = publicRoutesSource.slice(
 const migration = readFileSync(join(backend, "migrations/0001_backend_v2.sql"), "utf8");
 const graphOutboxMigration = readFileSync(join(backend, "migrations/0002_graph_outbox.sql"), "utf8");
 const shellEventsMigration = readFileSync(join(backend, "migrations/0003_shell_events.sql"), "utf8");
+const pilotLeadsMigration = readFileSync(join(backend, "migrations/0005_pilot_leads.sql"), "utf8");
 const graphSchema = readFileSync(join(backend, "migrations/graph/0001_neo4j_schema.cypher"), "utf8");
 const graphAccessSchema = readFileSync(join(backend, "migrations/graph/0002_relationship_types_roles.cypher"), "utf8");
 const graphDepartmentSchema = readFileSync(join(backend, "migrations/graph/0003_departments_access.cypher"), "utf8");
@@ -86,6 +89,12 @@ assertIncludes(migration, "hp_outlook_connections", "Migration must include Outl
 assertIncludes(migration, "hp_graph_sync_outbox", "Migration must include graph sync outbox table.");
 assertIncludes(graphOutboxMigration, "hp_graph_sync_outbox", "Additive graph outbox migration must exist for already-applied D1 databases.");
 assertIncludes(shellEventsMigration, "hp_shell_events", "Additive shell event migration must exist.");
+assertIncludes(pilotLeadsMigration, "hp_pilot_leads", "Additive pilot lead migration must exist.");
+assertIncludes(allSource, "INSERT INTO hp_pilot_leads", "Pilot requests must persist durably in D1.");
+assertIncludes(allSource, "PILOT_RATE_LIMITER", "Pilot request intake must use the Cloudflare rate limiter.");
+assertIncludes(allSource, 'origin !== "https://highpoints.work"', "Pilot request intake must reject cross-origin browser submissions.");
+assertIncludes(allSource, 'import("cloudflare:email")', "Pilot owner notifications must use the Cloudflare email binding.");
+assertIncludes(allSource, "Message-ID:", "Pilot owner notifications must include a valid MIME message id.");
 assertIncludes(allSource, "/api/v2/shell/events", "Routes must include recovery shell event intake endpoint.");
 assertIncludes(allSource, "shell_events_read", "Routes must include secured shell event listing endpoint.");
 assertIncludes(allSource, "shell_event", "Shell captures must be scheduled for graph sync.");
@@ -114,11 +123,14 @@ assertIncludes(config, "NEO4J_QUERY_ENDPOINT", "Wrangler example must include Ne
 assertIncludes(config, "NEO4J_DATABASE", "Wrangler example must include Neo4j database placeholder.");
 assertIncludes(config, '"GOOGLE_ANALYTICS_ID": "G-Q0R4CKNC7M"', "Wrangler example must preserve the linked HighPoints GA4 web stream.");
 assertIncludes(pricingPageSource, 'primaryLabel: "Request a pilot"', "HighPoints pricing must expose a direct pilot-request CTA.");
-assertIncludes(pricingPageSource, 'mailto:nk@highpoints.work?subject=HighPoints%20Pilot%20Request', "Pilot requests must use the verified HighPoints business mailbox.");
+assertIncludes(allSource, 'mailto:nk@highpoints.work?subject=HighPoints%20Pilot%20Request', "Pilot requests must retain the verified HighPoints business mailbox fallback.");
+assertIncludes(allSource, "/api/v2/pilot-leads", "Pricing must submit pilot requests to the durable lead endpoint.");
 assertIncludes(allSource, 'track("generate_lead"', "Pilot requests must emit the GA4 generate_lead event.");
 assertIncludes(allSource, 'link_url: "mailto:highpoints-business-contact"', "Lead analytics must not expose an email address in GA4 parameters.");
 assertIncludes(config, "\"nodejs_compat\"", "Wrangler example must enable nodejs_compat.");
 assertIncludes(config, "\"observability\"", "Wrangler example must enable observability.");
+assertIncludes(config, '"name": "PILOT_EMAIL"', "Wrangler example must bind owner email notification delivery.");
+assertIncludes(config, '"name": "PILOT_RATE_LIMITER"', "Wrangler example must bind pilot request rate limiting.");
 assertIncludes(config, "highpoints.work/app.bundle.js", "Wrangler config must route retired app bundle requests through the Worker.");
 assertIncludes(config, "highpoints.work/app*", "Wrangler config must route app-entry query strings through the Worker.");
 assertIncludes(config, "highpoints.work/vendor/*", "Wrangler config must route retired vendor requests through the Worker.");
@@ -293,6 +305,7 @@ for (const [method, path] of [
   ["GET", "/.well-known/microsoft-identity-association.json"],
   ["GET", "/healthz"],
   ["GET", "/api/v2/health"],
+  ["POST", "/api/v2/pilot-leads"],
   ["GET", "/api/v2/outlook/status"],
   ["GET", "/api/v2/documents/review"],
   ["POST", "/api/v2/workspace/brief"],
@@ -328,7 +341,33 @@ for (const [path, contentType, marker] of [
     assertIncludes(body, "https://www.googletagmanager.com/gtag/js?id=G-Q0R4CKNC7M", `Public route ${path} must load the linked GA4 web stream.`);
     assertIncludes(body, 'track("workspace_launch"', `Public route ${path} must measure workspace launches.`);
     assertIncludes(body, 'track("engaged_public_visit"', `Public route ${path} must measure qualified engagement.`);
+    if (path === "/pricing") {
+      assertIncludes(body, 'id="pilot-form"', "Pricing must render the pilot request form.");
+      assertIncludes(body, 'fetch("/api/v2/pilot-leads"', "Pilot form must call the durable lead endpoint.");
+      assertIncludes(body, 'name="contactConsent"', "Pilot form must require contact consent.");
+    }
   }
+}
+
+const validPilotRequest = new Request("https://highpoints.work/api/v2/pilot-leads", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    mode: "validate",
+    name: "Release Check",
+    email: "release-check@example.com",
+    organization: "HighPoints Validation",
+    facilityCount: "2-5",
+    timeline: "planning",
+    challenge: "Validate the public pilot intake contract without creating a production lead.",
+    contactConsent: true,
+  }),
+});
+const pilotRoute = router.match("POST", "/api/v2/pilot-leads");
+const pilotValidation = await pilotRoute.route.handler({ request: validPilotRequest, env: {}, requestId: "validation" });
+const pilotValidationBody = await pilotValidation.json();
+if (pilotValidation.status !== 200 || !pilotValidationBody.validated || pilotValidationBody.submitted) {
+  throw new Error("Pilot intake validation mode must validate without creating or notifying a lead.");
 }
 
 console.log(`validated backend: ${sourceFiles.length} source file(s), ${required.length} required artifact(s)`);
