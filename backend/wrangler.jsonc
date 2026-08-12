@@ -12,6 +12,7 @@
   },
   "vars": {
     "APP_ORIGIN": "https://highpoints.work",
+    "GOOGLE_ANALYTICS_ID": "G-Q0R4CKNC7M",
     "SECURITY_CAMERA_URL": "https://cameras.highpoints.work",
     "OUTLOOK_CLIENT_ID": "e1fe6dd8-ba31-4d61-89e7-88639da4683d",
     "OUTLOOK_REDIRECT_URI": "https://highpoints.work/app",
@@ -42,6 +43,10 @@
     }
   ],
   "routes": [
+    {
+      "pattern": "highpoints.work/*",
+      "zone_id": "0f5ea8d9b668cc5c7a029e635d46fcc9"
+    },
     {
       "pattern": "highpoints.work/",
       "zone_id": "0f5ea8d9b668cc5c7a029e635d46fcc9"
