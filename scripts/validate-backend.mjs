@@ -62,6 +62,11 @@ for (const file of sourceFiles) {
 
 const worker = readFileSync(join(backend, "src/index.js"), "utf8");
 const allSource = sourceFiles.map((file) => readFileSync(file, "utf8")).join("\n");
+const publicRoutesSource = readFileSync(join(backend, "src/routes.js"), "utf8");
+const pricingPageSource = publicRoutesSource.slice(
+  publicRoutesSource.indexOf('path: "/pricing"'),
+  publicRoutesSource.indexOf('path: "/executive-command-center"'),
+);
 const migration = readFileSync(join(backend, "migrations/0001_backend_v2.sql"), "utf8");
 const graphOutboxMigration = readFileSync(join(backend, "migrations/0002_graph_outbox.sql"), "utf8");
 const shellEventsMigration = readFileSync(join(backend, "migrations/0003_shell_events.sql"), "utf8");
@@ -107,6 +112,11 @@ assertIncludes(graphDepartmentSchema, "ALLOWS", "Graph department schema must in
 assertIncludes(graphShellCaptureSchema, "CAPTURED_AS", "Graph shell schema must include captured entity relationships.");
 assertIncludes(config, "NEO4J_QUERY_ENDPOINT", "Wrangler example must include Neo4j Query API endpoint placeholder.");
 assertIncludes(config, "NEO4J_DATABASE", "Wrangler example must include Neo4j database placeholder.");
+assertIncludes(config, '"GOOGLE_ANALYTICS_ID": "G-Q0R4CKNC7M"', "Wrangler example must preserve the linked HighPoints GA4 web stream.");
+assertIncludes(pricingPageSource, 'primaryLabel: "Request a pilot"', "HighPoints pricing must expose a direct pilot-request CTA.");
+assertIncludes(pricingPageSource, 'mailto:nk@highpoints.work?subject=HighPoints%20Pilot%20Request', "Pilot requests must use the verified HighPoints business mailbox.");
+assertIncludes(allSource, 'track("generate_lead"', "Pilot requests must emit the GA4 generate_lead event.");
+assertIncludes(allSource, 'link_url: "mailto:highpoints-business-contact"', "Lead analytics must not expose an email address in GA4 parameters.");
 assertIncludes(config, "\"nodejs_compat\"", "Wrangler example must enable nodejs_compat.");
 assertIncludes(config, "\"observability\"", "Wrangler example must enable observability.");
 assertIncludes(config, "highpoints.work/app.bundle.js", "Wrangler config must route retired app bundle requests through the Worker.");
@@ -119,6 +129,7 @@ assertIncludes(config, '"pattern": "highpoints.work/next/login"', "Wrangler conf
 assertIncludes(config, "highpoints.work/next/login*", "Wrangler config must route the legacy login alias through the Worker cache fix.");
 assertIncludes(config, "highpoints.work/favicon.ico", "Wrangler config must route the standard favicon through the Worker.");
 assertIncludes(config, "highpoints.work/favicon-16x16.png", "Wrangler config must route the Next app favicon fallback through the Worker.");
+assertIncludes(config, '"pattern": "highpoints.work/*"', "Wrangler config must route apex query strings through the Worker.");
 assertIncludes(config, "www.highpoints.work/*", "Wrangler config must route www through the canonical-host redirect.");
 for (const route of [
   '"pattern": "highpoints.work/"',
@@ -306,13 +317,18 @@ for (const [path, contentType, marker] of [
   ["/healthz", "text/plain", "ok"],
 ]) {
   const match = router.match("GET", path);
-  const response = await match.route.handler({});
+  const response = await match.route.handler({ env: { GOOGLE_ANALYTICS_ID: "G-Q0R4CKNC7M" } });
   const body = await response.text();
   if (response.status !== 200) throw new Error(`Public route ${path} status ${response.status}, expected 200`);
   if (!response.headers.get("content-type")?.includes(contentType)) {
     throw new Error(`Public route ${path} content type ${response.headers.get("content-type")}`);
   }
   assertIncludes(body, marker, `Public route ${path} must include ${marker}.`);
+  if (contentType === "text/html") {
+    assertIncludes(body, "https://www.googletagmanager.com/gtag/js?id=G-Q0R4CKNC7M", `Public route ${path} must load the linked GA4 web stream.`);
+    assertIncludes(body, 'track("workspace_launch"', `Public route ${path} must measure workspace launches.`);
+    assertIncludes(body, 'track("engaged_public_visit"', `Public route ${path} must measure qualified engagement.`);
+  }
 }
 
 console.log(`validated backend: ${sourceFiles.length} source file(s), ${required.length} required artifact(s)`);

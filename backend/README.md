@@ -47,6 +47,11 @@ The Worker replaces the former split between the `highpoints-work` Pages marketi
 
 1. Create D1 and R2 resources.
 2. Copy `wrangler.jsonc.example` to `wrangler.jsonc`.
+
+The public HighPoints pages use the Firebase-linked GA4 web stream from
+`GOOGLE_ANALYTICS_ID`. Measurement is limited to public navigation, workspace
+launches, scroll depth, and time-plus-interaction engagement; authenticated
+facility data is not sent to Google Analytics.
 3. Fill in the D1 database IDs and R2 bucket name.
 4. Set secrets:
 

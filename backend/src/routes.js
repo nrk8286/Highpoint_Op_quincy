@@ -118,8 +118,8 @@ const PUBLIC_PAGES = [
       "Keep support, recovery, and integrations included in the same lane",
       "Scale without changing the operational surface users rely on",
     ],
-    primaryLabel: "Open support",
-    primaryHref: "/support",
+    primaryLabel: "Request a pilot",
+    primaryHref: "mailto:nk@highpoints.work?subject=HighPoints%20Pilot%20Request",
     secondaryLabel: "Open features",
     secondaryHref: "/features",
   },
@@ -294,7 +294,91 @@ function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-function publicPageHtml(page) {
+function googleAnalyticsMarkup(env) {
+  const measurementId = String(env?.GOOGLE_ANALYTICS_ID || "").trim();
+  if (!/^G-[A-Z0-9]{6,20}$/.test(measurementId)) return "";
+  const serializedId = JSON.stringify(measurementId);
+  return `
+    <script async src="https://www.googletagmanager.com/gtag/js?id=${escapeHtml(measurementId)}"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag("js", new Date());
+      gtag("config", ${serializedId}, {
+        send_page_view: true,
+        page_location: location.href,
+        page_path: location.pathname,
+        page_title: document.title
+      });
+      document.addEventListener("DOMContentLoaded", function() {
+        function track(eventName, parameters) {
+          gtag("event", eventName, Object.assign({
+            page_path: location.pathname,
+            page_title: document.title
+          }, parameters || {}));
+        }
+
+        document.addEventListener("click", function(event) {
+          const link = event.target.closest("a[href]");
+          if (!link) return;
+          const destination = new URL(link.href, location.href);
+          const parameters = {
+            link_text: String(link.textContent || "").trim().slice(0, 100),
+            link_url: destination.pathname + destination.search,
+            link_location: link.closest("nav") ? "navigation" : link.closest("footer") ? "footer" : link.classList.contains("primary") ? "primary_cta" : link.classList.contains("secondary") ? "secondary_cta" : "content"
+          };
+          if (destination.protocol === "mailto:") {
+            track("generate_lead", Object.assign({}, parameters, {
+              link_url: "mailto:highpoints-business-contact",
+              contact_method: "email",
+              lead_type: "pilot_request"
+            }));
+          } else if (["/app", "/login", "/next/login"].includes(destination.pathname)) {
+            track("workspace_launch", parameters);
+          } else if (destination.origin === location.origin) {
+            track("navigation_click", parameters);
+          }
+        });
+
+        const seenDepths = new Set();
+        window.addEventListener("scroll", function() {
+          const maximum = Math.max(1, document.documentElement.scrollHeight - innerHeight);
+          const depth = Math.round((scrollY / maximum) * 100);
+          [50, 90].forEach(function(threshold) {
+            if (depth >= threshold && !seenDepths.has(threshold)) {
+              seenDepths.add(threshold);
+              track("scroll_depth", { percent_scrolled: threshold });
+            }
+          });
+        }, { passive: true });
+
+        let interactionSeen = false;
+        let timeThresholdReached = false;
+        let engagementRecorded = false;
+        function maybeTrackEngagement() {
+          if (engagementRecorded || !interactionSeen || !timeThresholdReached || document.visibilityState !== "visible") return;
+          engagementRecorded = true;
+          track("engaged_public_visit", {
+            engagement_seconds: 10,
+            engagement_signal: "time_and_interaction"
+          });
+        }
+        function noteInteraction() {
+          interactionSeen = true;
+          maybeTrackEngagement();
+        }
+        window.addEventListener("scroll", noteInteraction, { passive: true, once: true });
+        window.addEventListener("pointerdown", noteInteraction, { passive: true, once: true });
+        window.addEventListener("keydown", noteInteraction, { once: true });
+        setTimeout(function() {
+          timeThresholdReached = true;
+          maybeTrackEngagement();
+        }, 10000);
+      });
+    </script>`;
+}
+
+function publicPageHtml(page, env) {
   const title = escapeHtml(page.title);
   const summary = escapeHtml(page.summary);
   const path = escapeHtml(page.path);
@@ -313,6 +397,7 @@ function publicPageHtml(page) {
     <meta property="og:url" content="https://highpoints.work${path}">
     <link rel="canonical" href="https://highpoints.work${path}">
     <title>${title} | HighPoints</title>
+    ${googleAnalyticsMarkup(env)}
     <style>
       :root {
         color-scheme: dark;
@@ -514,8 +599,8 @@ function publicPageHtml(page) {
 </html>`;
 }
 
-function publicPageResponse(page) {
-  return new Response(publicPageHtml(page), {
+function publicPageResponse(page, env) {
+  return new Response(publicPageHtml(page, env), {
     status: 200,
     headers: {
       "content-type": "text/html;charset=UTF-8",
@@ -571,7 +656,7 @@ function registerPublicMetadata(router) {
 
 function registerPublicPages(router) {
   for (const page of PUBLIC_PAGES) {
-    router.add("GET", page.path, { auth: false, resource: "public_page", audit: page.audit }, () => publicPageResponse(page));
+    router.add("GET", page.path, { auth: false, resource: "public_page", audit: page.audit }, (context) => publicPageResponse(page, context.env));
   }
 }
 
